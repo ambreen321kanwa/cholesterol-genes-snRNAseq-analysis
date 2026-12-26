@@ -1,0 +1,354 @@
+# 05_generate_heatmaps.R
+#
+# Generate revised cholesterol-related gene heatmaps.
+#
+# Figure 3: Conserved-marker presence (binary).
+# Figure 4: Disease-versus-control DEG direction.
+#
+# Inputs:
+#   data/conserved_markers_revised.rds
+#   results/deg_direction_concordance/deg_direction_matrices.rds
+#
+# Outputs:
+#   results/heatmaps/
+#
+# Colors:
+#   Conserved marker: Red (#FF0000)
+#   Up in disease: Shocking pink (#FF1493)
+#   Down in disease: Sky blue (#87CEEB)
+#   Not retained/not significant: White
+#
+# Conserved-marker fold changes represent cell-type enrichment,
+# not disease-associated expression direction.
+
+suppressPackageStartupMessages({
+  library(ComplexHeatmap)
+  library(grid)
+})
+
+# --------------------------------------------------------
+# 1. CONFIGURATION
+# --------------------------------------------------------
+
+marker_file <- "data/conserved_markers_revised.rds"
+
+deg_matrix_file <- paste0(
+  "results/deg_direction_concordance/",
+  "deg_direction_matrices.rds"
+)
+
+output_dir <- "results/heatmaps"
+
+dir.create(
+  output_dir,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# Original Figure 3 dataset order
+dataset_order <- c(
+  "GA_ecAD",
+  "RF_accLBD",
+  "QW_snPDPDD",
+  "SL_pfcAD",
+  "HL_puHD",
+  "JX_puADPD",
+  "HL_cdHD",
+  "RL_cdHD",
+  "AM_snPD",
+  "LZ_mtgAD",
+  "SS_mbPD",
+  "YZ_ocNHD",
+  "TK_snPDDLBD"
+)
+
+# Original Figure 4 disease-comparison order
+comparison_order <- c(
+  "GA_ecAD",
+  "RF_accPD",
+  "RF_accPDD",
+  "QW_snPD",
+  "QW_snPDD",
+  "SL_pfcAD",
+  "HL_puHD",
+  "JX_puAD",
+  "JX_puPD",
+  "HL_cdHD",
+  "RL_cdHD",
+  "AM_snPD",
+  "LZ_mtgAD",
+  "SS_mbPD",
+  "YZ_ocNHD",
+  "TK_snPD",
+  "TK_snDLBD"
+)
+
+# Original Figure 3 gene order
+marker_gene_order <- list(
+  OLIGO = c(
+    "SORT1", "LIPA", "NPC1", "LRP2",
+    "SREBF2", "CYP27A1", "ABCG1", "VAPA",
+    "SREBF1", "MYLIP", "CYP7B1", "DHCR24",
+    "LDLRAP1", "INSIG1", "HSD17B3", "VAPB"
+  ),
+
+  Ast = c(
+    "APOE", "LRP1", "ABCA1", "ANGPTL4",
+    "SREBF1", "STARD3", "CYP46A1", "CYP7B1",
+    "PLTP", "VDAC3", "NCEH1", "CYP27A1",
+    "APOC1", "SCAP", "SREBF2"
+  )
+)
+
+# --------------------------------------------------------
+# 2. LOAD INPUTS
+# --------------------------------------------------------
+
+if (!file.exists(marker_file)) {
+  stop("Missing conserved-marker file: ", marker_file)
+}
+
+if (!file.exists(deg_matrix_file)) {
+  stop("Missing DEG direction matrix file: ", deg_matrix_file)
+}
+
+marker_lists <- readRDS(marker_file)
+deg_matrices <- readRDS(deg_matrix_file)
+
+stopifnot(
+  is.list(marker_lists),
+  is.list(deg_matrices),
+  !is.null(names(marker_lists)),
+  !is.null(names(deg_matrices))
+)
+
+# --------------------------------------------------------
+# 3. BUILD CONSERVED-MARKER BINARY MATRIX
+# --------------------------------------------------------
+
+make_marker_matrix <- function(celltype) {
+
+  selected <- marker_lists[
+    grepl(paste0("_", celltype, "$"), names(marker_lists))
+  ]
+
+  # Standardize optional ConservedMarkers label
+  names(selected) <- sub(
+    paste0("_ConservedMarkers_", celltype, "$"),
+    paste0("_", celltype),
+    names(selected)
+  )
+
+  expected <- paste0(dataset_order, "_", celltype)
+
+  if (!setequal(names(selected), expected)) {
+    stop("Dataset names do not match for: ", celltype)
+  }
+
+  selected <- selected[expected]
+
+  genes <- marker_gene_order[[celltype]]
+
+  mat <- matrix(
+    0L,
+    nrow = length(genes),
+    ncol = length(expected),
+    dimnames = list(genes, expected)
+  )
+
+  for (ds in expected) {
+
+    found <- intersect(
+      genes,
+      rownames(selected[[ds]])
+    )
+
+    mat[found, ds] <- 1L
+  }
+
+  mat
+}
+
+# --------------------------------------------------------
+# 4. HEATMAP EXPORT FUNCTION
+# --------------------------------------------------------
+
+export_heatmap <- function(
+    mat,
+    filename,
+    colors,
+    legend_name,
+    legend_values,
+    legend_labels,
+    width = 1400,
+    height = 2000,
+    right_padding = 80
+) {
+
+  ht <- Heatmap(
+    mat,
+    name = legend_name,
+    col = colors,
+
+    cluster_rows = FALSE,
+    cluster_columns = FALSE,
+
+    show_row_names = TRUE,
+    show_column_names = TRUE,
+
+    column_names_rot = 75,
+
+    column_names_gp = gpar(fontsize = 9),
+    row_names_gp = gpar(fontsize = 11),
+
+    rect_gp = gpar(
+      col = "#EEEEEE",
+      lwd = 0.4
+    ),
+
+    heatmap_legend_param = list(
+      at = legend_values,
+      labels = legend_labels,
+      title_gp = gpar(fontsize = 11),
+      labels_gp = gpar(fontsize = 9)
+    )
+  )
+
+  png(
+    filename = filename,
+    width = width,
+    height = height,
+    res = 300
+  )
+
+  draw(
+    ht,
+    heatmap_legend_side = "right",
+    padding = unit(
+      c(10, right_padding, 170, 10),
+      "pt"
+    )
+  )
+
+  dev.off()
+}
+
+# --------------------------------------------------------
+# 5. FIGURE 3: CONSERVED-MARKER HEATMAPS
+# --------------------------------------------------------
+
+marker_colors <- c(
+  "0" = "#FFFFFF",
+  "1" = "#FF0000"
+)
+
+for (ct in c("OLIGO", "Ast")) {
+
+  mat <- make_marker_matrix(ct)
+
+  export_heatmap(
+    mat = mat,
+    filename = file.path(
+      output_dir,
+      paste0(ct, "_conserved_marker_heatmap.png")
+    ),
+    colors = marker_colors,
+    legend_name = "Marker",
+    legend_values = c(1, 0),
+    legend_labels = c(
+      "Retained",
+      "Not retained"
+    ),
+    width = 1400,
+    height = 2000,
+    right_padding = 80
+  )
+
+  message("Saved conserved-marker heatmap: ", ct)
+}
+
+# --------------------------------------------------------
+# 6. FIGURE 4: DEG DIRECTION HEATMAPS
+# --------------------------------------------------------
+
+direction_colors <- c(
+  "-1" = "#87CEEB",
+  "0" = "#FFFFFF",
+  "1" = "#FF1493"
+)
+
+for (ct in c("OLIGO", "Ast")) {
+
+  if (!ct %in% names(deg_matrices)) {
+    stop("DEG direction matrix missing for: ", ct)
+  }
+
+  mat <- deg_matrices[[ct]]
+
+  stopifnot(
+    is.matrix(mat),
+    all(mat %in% c(-1, 0, 1))
+  )
+
+  # Preserve original comparison order
+  expected_columns <- paste0(
+    comparison_order,
+    "_DEGs_",
+    ct
+  )
+
+  if (!setequal(colnames(mat), expected_columns)) {
+    stop(
+      "Comparison names do not match for: ",
+      ct
+    )
+  }
+
+  mat <- mat[
+    ,
+    expected_columns,
+    drop = FALSE
+  ]
+
+  export_heatmap(
+    mat = mat,
+    filename = file.path(
+      output_dir,
+      paste0(ct, "_deg_direction_heatmap.png")
+    ),
+    colors = direction_colors,
+    legend_name = "Direction",
+    legend_values = c(-1, 0, 1),
+    legend_labels = c(
+      "Down in disease",
+      "Not significant DEG",
+      "Up in disease"
+    ),
+    width = 1700,
+    height = 2400,
+    right_padding = 100
+  )
+
+  message("Saved DEG direction heatmap: ", ct)
+}
+
+# --------------------------------------------------------
+# 7. FINAL VALIDATION
+# --------------------------------------------------------
+
+expected_files <- c(
+  "OLIGO_conserved_marker_heatmap.png",
+  "Ast_conserved_marker_heatmap.png",
+  "OLIGO_deg_direction_heatmap.png",
+  "Ast_deg_direction_heatmap.png"
+)
+
+stopifnot(
+  all(
+    file.exists(
+      file.path(output_dir, expected_files)
+    )
+  )
+)
+
+message("All four heatmaps generated successfully.")
